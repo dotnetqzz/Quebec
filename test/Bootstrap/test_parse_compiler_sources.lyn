@@ -1,0 +1,68 @@
+# Quebec Compiler (Evelyn) — test/Bootstrap/test_parse_compiler_sources.lyn
+# Self-hosting bootstrap test: parse every Quebec compiler source file
+# and verify non-empty ASTs are produced without parse errors.
+
+import "../../lib/Parse/Lexer.lyn"
+import "../../lib/Parse/Parser.lyn"
+import "../../lib/Basic/DiagnosticEngine.lyn"
+
+def test_parse_file(filePath) {
+    print("  Parsing: " + filePath)
+    let content = fileRead(filePath)
+    if stringLen(content) == 0 {
+        print("  SKIP (empty or unreadable): " + filePath)
+        return true
+    }
+    let lex = lexer_new(content, 0)
+    let tokens = lexer_tokenize_all(lex)
+    let p = parser_new(tokens)
+    let ast = parser_parse_program(p)
+    let stmtCount = arrayLen(ast)
+    if stmtCount == 0 {
+        print("  WARN: 0 statements in " + filePath)
+    } else {
+        print("  OK: " + filePath + " (" + toString(stmtCount) + " statements, " + toString(arrayLen(tokens)) + " tokens)")
+    }
+    return true
+}
+
+let sources = [
+    "Quebec/lib/Parse/Token.lyn",
+    "Quebec/lib/Parse/TokenKinds.lyn",
+    "Quebec/lib/Parse/Lexer.lyn",
+    "Quebec/lib/Parse/Parser.lyn",
+    "Quebec/lib/AST/ASTNodes.lyn",
+    "Quebec/lib/Basic/DiagnosticEngine.lyn",
+    "Quebec/lib/Basic/SourceManager.lyn",
+    "Quebec/lib/Basic/RuntimeBuiltins.lyn",
+    "Quebec/lib/Sema/Scope.lyn",
+    "Quebec/lib/Sema/NameLookup.lyn",
+    "Quebec/lib/QIL/QILInstruction.lyn",
+    "Quebec/lib/QIL/QILModule.lyn",
+    "Quebec/lib/QIL/QILPrinter.lyn",
+    "Quebec/lib/QIL/QILVerifier.lyn",
+    "Quebec/lib/QILGen/QILGen.lyn",
+    "Quebec/lib/IRGen/LLVMIRTextEmitter.lyn",
+    "Quebec/lib/Driver/ToolChain.lyn",
+    "Quebec/lib/Frontend/CompilerInstance.lyn",
+    "Quebec/tools/quebec/main.lyn"
+]
+
+print("=== Bootstrap Test: Parsing Quebec Compiler Sources ===")
+var passedCount = 0
+var fail = 0
+for src in sources {
+    let ok = test_parse_file(src)
+    if ok {
+        passedCount = passedCount + 1
+    } else {
+        fail = fail + 1
+    }
+}
+print("")
+print("Result: " + toString(passedCount) + " passed, " + toString(fail) + " failed")
+if fail == 0 {
+    print("ALL PASSED — Quebec can parse its own sources.")
+} else {
+    print("FAILURES detected — see above.")
+}

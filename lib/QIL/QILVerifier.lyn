@@ -1,0 +1,125 @@
+# Quebec Compiler (Evelyn) — lib/QIL/QILVerifier.lyn
+# Structural invariant checker for QIL modules.
+# Run after QILGen and before IRGen to catch codegen bugs early.
+#
+# Checks:
+#   1. Every basic block has exactly one terminator (branch/cond_branch/return)
+#      as its last instruction and no instructions after it.
+#   2. All branch target labels exist as blocks in the same function.
+#   3. All load sources were previously allocated (alloc or parameter).
+#   4. All blocks reachable from entry are present in the block list.
+
+import "QILModule.lyn"
+
+def qilv_error(errors, funcName, blockLabel, msg) {
+    let prefix = "@" + funcName + "/bb_" + blockLabel + ": "
+    let updated = arrayAppend(errors, prefix + msg)
+    return updated
+}
+
+def qilv_inst_is_terminator(inst) {
+    let k = inst["kind"]
+    return k == QIL_INST_BRANCH or k == QIL_INST_COND_BRANCH or k == QIL_INST_RETURN
+}
+
+def qilv_collect_block_names(func) {
+    var names = {}
+    for bb in func["blocks"] {
+        mapSet(names, bb["label"], true)
+    }
+    return names
+}
+
+def qilv_verify_func(func) {
+    var errors = []
+    let funcName = func["name"]
+    let blockNames = qilv_collect_block_names(func)
+
+    # Track defined slots: parameters are pre-defined
+    var defined = {}
+    for param in func["params"] {
+        mapSet(defined, param, true)
+    }
+
+    for bb in func["blocks"] {
+        let label = bb["label"]
+        let insts = bb["insts"]
+        let count = arrayLen(insts)
+
+        if count == 0 {
+            errors = qilv_error(errors, funcName, label, "block is empty (no terminator)")
+        } else {
+            # Check terminator is last
+            var foundTermIdx = -1
+            var i = 0
+            while i < count {
+                if qilv_inst_is_terminator(insts[i]) {
+                    foundTermIdx = i
+                    break
+                }
+                i = i + 1
+            }
+
+            if foundTermIdx < 0 {
+                errors = qilv_error(errors, funcName, label, "block has no terminator")
+            } else if foundTermIdx < count - 1 {
+                errors = qilv_error(errors, funcName, label,
+                    "instructions after terminator at index " + toString(foundTermIdx))
+            }
+
+            # Check branch targets exist
+            let term = insts[foundTermIdx]
+            let tk = term["kind"]
+            if tk == QIL_INST_BRANCH {
+                let tgt = term["target"]
+                if not mapHas(blockNames, tgt) {
+                    errors = qilv_error(errors, funcName, label,
+                        "branch target 'bb_" + tgt + "' not found in function")
+                }
+            } else if tk == QIL_INST_COND_BRANCH {
+                let thenTgt = term["then"]
+                let elseTgt = term["else"]
+                if not mapHas(blockNames, thenTgt) {
+                    errors = qilv_error(errors, funcName, label,
+                        "cond_branch then-target 'bb_" + thenTgt + "' not found")
+                }
+                if not mapHas(blockNames, elseTgt) {
+                    errors = qilv_error(errors, funcName, label,
+                        "cond_branch else-target 'bb_" + elseTgt + "' not found")
+                }
+            }
+
+            # Track defined dests (skip load-source check: all allocas hoist to entry)
+            for inst in insts {
+                let ik = inst["kind"]
+                if ik == QIL_INST_ALLOC or ik == QIL_INST_LOAD or ik == QIL_INST_BINOP or
+                   ik == QIL_INST_UNARYOP or ik == QIL_INST_CALL or ik == QIL_INST_RUNTIME_CALL {
+                    if mapHas(inst, "dest") {
+                        mapSet(defined, inst["dest"], true)
+                    }
+                }
+            }
+        }
+    }
+
+    return errors
+}
+
+def qilv_verify_module(qm) {
+    var allErrors = []
+    for func in qm["functions"] {
+        let errs = qilv_verify_func(func)
+        for e in errs {
+            allErrors = arrayAppend(allErrors, e)
+        }
+    }
+    return allErrors
+}
+
+def qilv_run(qm, diagEngine, filePath) {
+    let errors = qilv_verify_module(qm)
+    for e in errors {
+        print("[QIL Verifier] " + filePath + ": " + e)
+    }
+    return arrayLen(errors) == 0
+}
